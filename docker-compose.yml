@@ -1,0 +1,222 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: payment-postgres
+    environment:
+      POSTGRES_DB: payment_db
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: secret
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend-api/scripts/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - payment-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: payment-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - payment-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Elasticsearch
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: payment-elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    networks:
+      - payment-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Backend API
+  backend:
+    build:
+      context: ./backend-api
+      dockerfile: Dockerfile
+    container_name: payment-backend
+    ports:
+      - "3001:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      
+      # Database
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: payment_db
+      DB_USER: admin
+      DB_PASSWORD: secret
+      
+      # Redis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      
+      # JWT
+      JWT_SECRET: your-secret-key-change-in-production
+      JWT_EXPIRES_IN: 24h
+      
+      # Elasticsearch
+      ELASTICSEARCH_HOST: http://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: elastic
+      ELASTICSEARCH_PASSWORD: changeme
+      
+      # External APIs (use your own keys)
+      STRIPE_API_KEY: ${STRIPE_API_KEY:-sk_test_dummy}
+      STRIPE_API_VERSION: 2023-10-16
+      
+      MOMO_PARTNER_CODE: ${MOMO_PARTNER_CODE:-MOMO_PARTNER}
+      MOMO_ACCESS_KEY: ${MOMO_ACCESS_KEY:-dummy}
+      MOMO_SECRET_KEY: ${MOMO_SECRET_KEY:-dummy}
+      MOMO_ENDPOINT: https://test-payment.momo.vn/v2/gateway/api
+      
+      VNPAY_TMN_CODE: ${VNPAY_TMN_CODE:-dummy}
+      VNPAY_HASH_SECRET: ${VNPAY_HASH_SECRET:-dummy}
+      VNPAY_URL: https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
+      
+      ZALOPAY_APP_ID: ${ZALOPAY_APP_ID:-2553}
+      ZALOPAY_KEY1: ${ZALOPAY_KEY1:-dummy}
+      ZALOPAY_KEY2: ${ZALOPAY_KEY2:-dummy}
+      ZALOPAY_ENDPOINT: https://sb-openapi.zalopay.vn/v2
+      
+      SENDGRID_API_KEY: ${SENDGRID_API_KEY:-dummy}
+      SENDGRID_FROM_EMAIL: noreply@payment-gateway.com
+      
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-dummy}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-dummy}
+      TWILIO_PHONE_NUMBER: ${TWILIO_PHONE_NUMBER:-+1234567890}
+      
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-dummy}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-dummy}
+      AWS_S3_BUCKET: payment-receipts
+      AWS_REGION: ap-southeast-1
+      
+      MIXPANEL_TOKEN: ${MIXPANEL_TOKEN:-dummy}
+      SEGMENT_WRITE_KEY: ${SEGMENT_WRITE_KEY:-dummy}
+      
+      # Internal Services (mock URLs)
+      AUTH_SERVICE_URL: http://mock-auth:3001
+      NOTIFICATION_SERVICE_URL: http://mock-notify:3002
+      FRAUD_DETECTION_URL: http://mock-fraud:5000
+      
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    networks:
+      - payment-network
+    volumes:
+      - ./backend-api/logs:/var/log/payments
+    restart: unless-stopped
+
+  # Frontend Application
+  frontend:
+    build:
+      context: ./frontend-app
+      dockerfile: Dockerfile
+    container_name: payment-frontend
+    ports:
+      - "3000:80"
+    environment:
+      - VITE_API_URL=http://localhost:3001
+    depends_on:
+      - backend
+    networks:
+      - payment-network
+    restart: unless-stopped
+
+  # Mock Auth Service (for testing)
+  mock-auth:
+    image: mockserver/mockserver:latest
+    container_name: mock-auth
+    ports:
+      - "3010:3001"
+    environment:
+      MOCKSERVER_PROPERTY_FILE: /config/mockserver.properties
+    networks:
+      - payment-network
+
+  # Mock Notification Service
+  mock-notify:
+    image: mockserver/mockserver:latest
+    container_name: mock-notify
+    ports:
+      - "3020:3002"
+    networks:
+      - payment-network
+
+  # Mock Fraud Detection Service
+  mock-fraud:
+    image: mockserver/mockserver:latest
+    container_name: mock-fraud
+    ports:
+      - "5000:5000"
+    networks:
+      - payment-network
+
+  # Adminer - Database Management UI
+  adminer:
+    image: adminer:latest
+    container_name: payment-adminer
+    ports:
+      - "8080:8080"
+    depends_on:
+      - postgres
+    networks:
+      - payment-network
+    restart: unless-stopped
+
+  # Redis Commander - Redis Management UI
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: payment-redis-commander
+    environment:
+      - REDIS_HOSTS=local:redis:6379
+    ports:
+      - "8081:8081"
+    depends_on:
+      - redis
+    networks:
+      - payment-network
+    restart: unless-stopped
+
+networks:
+  payment-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  es_data:

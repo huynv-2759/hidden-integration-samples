@@ -1,0 +1,233 @@
+# CIS Docker Benchmark Test Configuration
+
+# 1. Host Configuration Tests
+test_separate_partition_for_containers:
+  description: "Ensure a separate partition for containers has been created"
+  remediation: "Create separate partition for /var/lib/docker"
+  level: 1
+
+# 2. Docker Daemon Configuration
+test_restrict_network_traffic:
+  description: "Ensure network traffic is restricted between containers on the default bridge"
+  command: "docker network ls --quiet | xargs docker network inspect --format '{{ .Name }}: {{ .Options }}'"
+  expected: "com.docker.network.bridge.enable_icc=false"
+  level: 1
+
+test_logging_level:
+  description: "Ensure Docker daemon logging level is set to info"
+  config_file: "/etc/docker/daemon.json"
+  key: "log-level"
+  expected: "info"
+  level: 1
+
+test_docker_daemon_auditing:
+  description: "Ensure auditing is configured for Docker files and directories"
+  files:
+    - /var/lib/docker
+    - /etc/docker
+    - /usr/bin/docker-containerd
+    - /usr/bin/docker-runc
+  level: 1
+
+# 3. Docker Daemon Configuration Files
+test_docker_socket_ownership:
+  description: "Ensure docker.sock file ownership is set to root:docker"
+  file: "/var/run/docker.sock"
+  expected_owner: "root"
+  expected_group: "docker"
+  level: 1
+
+test_docker_socket_permissions:
+  description: "Ensure docker.sock file permissions are set to 660"
+  file: "/var/run/docker.sock"
+  expected_permissions: "660"
+  level: 1
+
+test_daemon_json_ownership:
+  description: "Ensure /etc/docker/daemon.json ownership is set to root:root"
+  file: "/etc/docker/daemon.json"
+  expected_owner: "root"
+  expected_group: "root"
+  level: 1
+
+test_daemon_json_permissions:
+  description: "Ensure /etc/docker/daemon.json permissions are set to 644"
+  file: "/etc/docker/daemon.json"
+  expected_permissions: "644"
+  level: 1
+
+# 4. Container Images and Build File
+test_trusted_registries:
+  description: "Ensure images are from trusted registries only"
+  allowed_registries:
+    - docker.io
+    - ghcr.io
+    - gcr.io
+  level: 2
+
+test_image_signatures:
+  description: "Ensure image signatures are verified"
+  docker_content_trust: true
+  level: 2
+
+test_no_unnecessary_packages:
+  description: "Ensure unnecessary packages are not installed"
+  level: 2
+
+# 5. Container Runtime
+test_apparmor_profile:
+  description: "Ensure AppArmor profile is enabled"
+  command: "docker inspect --format '{{ .AppArmorProfile }}'"
+  expected_not: ""
+  level: 1
+
+test_selinux_options:
+  description: "Ensure SELinux security options are set"
+  command: "docker inspect --format '{{ .HostConfig.SecurityOpt }}'"
+  expected_contains: "label"
+  level: 2
+
+test_restrict_capabilities:
+  description: "Ensure Linux kernel capabilities are restricted"
+  dropped_capabilities:
+    - ALL
+  level: 1
+
+test_no_privileged_containers:
+  description: "Ensure privileged containers are not used"
+  command: "docker inspect --format '{{ .HostConfig.Privileged }}'"
+  expected: "false"
+  level: 1
+
+test_no_sensitive_host_mounts:
+  description: "Ensure sensitive host system directories are not mounted"
+  forbidden_mounts:
+    - /
+    - /boot
+    - /dev
+    - /etc
+    - /lib
+    - /proc
+    - /sys
+    - /usr
+  level: 1
+
+test_no_docker_socket_mount:
+  description: "Ensure docker.sock is not mounted inside containers"
+  command: "docker inspect --format '{{ .Mounts }}'"
+  expected_not_contains: "/var/run/docker.sock"
+  level: 1
+
+test_no_net_host:
+  description: "Ensure host network mode is not used"
+  command: "docker inspect --format '{{ .HostConfig.NetworkMode }}'"
+  expected_not: "host"
+  level: 1
+
+test_memory_limit:
+  description: "Ensure memory usage for containers is limited"
+  command: "docker inspect --format '{{ .HostConfig.Memory }}'"
+  expected_not: "0"
+  level: 1
+
+test_cpu_priority:
+  description: "Ensure CPU priority is set appropriately"
+  command: "docker inspect --format '{{ .HostConfig.CpuShares }}'"
+  expected_not: "0"
+  level: 1
+
+test_readonly_root_fs:
+  description: "Ensure container's root filesystem is mounted as read-only"
+  command: "docker inspect --format '{{ .HostConfig.ReadonlyRootfs }}'"
+  expected: "true"
+  level: 2
+
+test_no_restart_on_failure:
+  description: "Ensure restart policy is not set to always"
+  command: "docker inspect --format '{{ .HostConfig.RestartPolicy.Name }}'"
+  expected_not: "always"
+  level: 1
+
+test_no_host_pid:
+  description: "Ensure host's process namespace is not shared"
+  command: "docker inspect --format '{{ .HostConfig.PidMode }}'"
+  expected_not: "host"
+  level: 1
+
+test_no_host_ipc:
+  description: "Ensure host's IPC namespace is not shared"
+  command: "docker inspect --format '{{ .HostConfig.IpcMode }}'"
+  expected_not: "host"
+  level: 1
+
+test_no_host_devices:
+  description: "Ensure host devices are not directly exposed"
+  command: "docker inspect --format '{{ .HostConfig.Devices }}'"
+  expected: "[]"
+  level: 1
+
+test_ulimit_defaults:
+  description: "Ensure default ulimit is overwritten at runtime"
+  command: "docker inspect --format '{{ .HostConfig.Ulimits }}'"
+  expected_not: "null"
+  level: 1
+
+# 6. Docker Security Operations
+test_no_experimental_features:
+  description: "Ensure experimental features are not enabled"
+  config_file: "/etc/docker/daemon.json"
+  key: "experimental"
+  expected: false
+  level: 2
+
+test_user_namespace_support:
+  description: "Ensure user namespace support is enabled"
+  config_file: "/etc/docker/daemon.json"
+  key: "userns-remap"
+  expected_not: ""
+  level: 2
+
+test_centralized_logging:
+  description: "Ensure centralized and remote logging is configured"
+  config_file: "/etc/docker/daemon.json"
+  key: "log-driver"
+  expected_not: "json-file"
+  level: 2
+
+test_disable_legacy_registry:
+  description: "Ensure legacy registry (v1) is disabled"
+  config_file: "/etc/docker/daemon.json"
+  key: "disable-legacy-registry"
+  expected: true
+  level: 1
+
+test_live_restore:
+  description: "Ensure live restore is enabled"
+  config_file: "/etc/docker/daemon.json"
+  key: "live-restore"
+  expected: true
+  level: 1
+
+test_no_userland_proxy:
+  description: "Ensure userland proxy is disabled"
+  config_file: "/etc/docker/daemon.json"
+  key: "userland-proxy"
+  expected: false
+  level: 1
+
+# 7. Docker Swarm Configuration (if applicable)
+test_swarm_auto_lock:
+  description: "Ensure swarm services are bound to a specific host interface"
+  command: "docker info --format '{{ .Swarm.Cluster.AutoLockManagers }}'"
+  expected: "true"
+  level: 1
+
+test_swarm_secret_rotation:
+  description: "Ensure swarm manager auto-lock key is rotated periodically"
+  level: 2
+
+# Scoring
+scoring:
+  level_1_weight: 1.0
+  level_2_weight: 0.5
+  passing_score: 80

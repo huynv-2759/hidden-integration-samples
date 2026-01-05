@@ -1,0 +1,138 @@
+{
+  "info": {
+    "name": "Payment Gateway API Security Tests",
+    "description": "Security testing for payment gateway API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Security Tests",
+      "item": [
+        {
+          "name": "SQL Injection Test",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Should not be vulnerable to SQL injection', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.text()).to.not.include('syntax error');",
+                  "    pm.expect(pm.response.text()).to.not.include('SQL');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"1' OR '1'='1\",\n  \"amount\": 100\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/stripe/create",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payments", "stripe", "create"]
+            }
+          }
+        },
+        {
+          "name": "XSS Test",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Should sanitize XSS input', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.text()).to.not.include('<script>');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderInfo\": \"<script>alert('xss')</script>\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/momo/create",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payments", "momo", "create"]
+            }
+          }
+        },
+        {
+          "name": "JWT Token Validation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Should reject invalid JWT', function () {",
+                  "    pm.response.to.have.status(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer invalid.jwt.token"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/wallets",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "wallets"]
+            }
+          }
+        },
+        {
+          "name": "Rate Limiting Test",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Should enforce rate limiting', function () {",
+                  "    if (pm.info.iteration > 100) {",
+                  "        pm.response.to.have.status(429);",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3001"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "id": "test-environment",
+  "name": "Test Environment",
+  "values": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3001",
+      "enabled": true
+    },
+    {
+      "key": "apiKey",
+      "value": "test-api-key",
+      "enabled": true
+    }
+  ]
+}

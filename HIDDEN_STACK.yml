@@ -1,0 +1,62 @@
+# Hidden Technical Stack - Không detect được qua dependency files
+
+## Backend API
+- Stripe Payment API
+- Momo Payment Gateway (Vietnam)
+- VNPay Payment Gateway (Vietnam)
+- ZaloPay (Vietnam)
+- AWS S3 (manual Signature V4)
+- Elasticsearch
+- SendGrid Email API
+- Twilio SMS API
+- Mixpanel Track API
+- Segment Track API
+- Internal Auth Service
+- Internal Notification Service
+- Internal Fraud Detection Service
+
+## Frontend App
+- Google Analytics 4 (Measurement Protocol)
+- Facebook Pixel + Conversion API
+- TikTok Pixel + Events API
+- Sentry (manual REST API)
+- Intercom (widget loading)
+- Custom Feature Flags Service
+- Google Maps JavaScript API
+- WebSocket Notification System
+- Cloudflare Turnstile
+- Device Fingerprinting (Canvas/WebGL/Audio)
+- Cloudflare R2
+
+## CI/CD & DevOps Tools
+- GitHub Actions
+- Snyk
+- Trivy
+- CodeQL
+- SonarQube
+- OWASP Dependency Check
+- OWASP ZAP
+- Semgrep
+- Bandit
+- GitLeaks
+- TruffleHog
+- Anchore
+- Grype
+- Checkov
+- tfsec
+- k6 (load testing)
+- Artillery (load testing)
+- Lighthouse CI
+- Newman/Postman
+- Sigstore
+- OPA (Open Policy Agent)
+- CIS Docker Benchmark
+
+## Infrastructure
+- Docker
+- Docker Compose
+- PostgreSQL
+- Redis
+- Nginx
+- MockServer
+- Elasticsearch

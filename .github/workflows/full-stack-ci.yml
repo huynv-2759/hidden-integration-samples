@@ -1,0 +1,407 @@
+name: Full Stack CI/CD
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  schedule:
+    # Run nightly builds at 2 AM UTC
+    - cron: '0 2 * * *'
+
+env:
+  NODE_VERSION: '18'
+  PYTHON_VERSION: '3.11'
+  GO_VERSION: '1.21'
+
+jobs:
+  # Code Quality Analysis
+  code-quality:
+    name: Code Quality & SAST
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Full history for SonarQube
+
+      - name: SonarQube Scan
+        uses: sonarsource/sonarqube-scan-action@master
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+      - name: SonarQube Quality Gate
+        uses: sonarsource/sonarqube-quality-gate-action@master
+        timeout-minutes: 5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+      - name: Run CodeQL Analysis
+        uses: github/codeql-action/init@v2
+        with:
+          languages: javascript, typescript
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v2
+
+  # Dependency Scanning
+  dependency-check:
+    name: Dependency Vulnerability Scan
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Run OWASP Dependency Check (Backend)
+        uses: dependency-check/Dependency-Check_Action@main
+        with:
+          project: 'payment-gateway-backend'
+          path: './backend-api'
+          format: 'ALL'
+
+      - name: Run OWASP Dependency Check (Frontend)
+        uses: dependency-check/Dependency-Check_Action@main
+        with:
+          project: 'payment-gateway-frontend'
+          path: './frontend-app'
+          format: 'ALL'
+
+      - name: Upload Dependency Check results
+        uses: actions/upload-artifact@v3
+        with:
+          name: dependency-check-report
+          path: reports
+
+  # Integration Tests
+  integration-tests:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_USER: test
+          POSTGRES_DB: test_db
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+      elasticsearch:
+        image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+        env:
+          discovery.type: single-node
+          xpack.security.enabled: false
+        options: >-
+          --health-cmd "curl -f http://localhost:9200/_cluster/health"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 9200:9200
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install Backend dependencies
+        working-directory: ./backend-api
+        run: npm ci
+
+      - name: Install Frontend dependencies
+        working-directory: ./frontend-app
+        run: npm ci
+
+      - name: Run Backend integration tests
+        working-directory: ./backend-api
+        run: npm run test:integration --if-present
+        env:
+          NODE_ENV: test
+          DB_HOST: localhost
+          DB_PORT: 5432
+          REDIS_HOST: localhost
+          REDIS_PORT: 6379
+          ELASTICSEARCH_HOST: http://localhost:9200
+
+      - name: Run E2E tests with Playwright
+        working-directory: ./frontend-app
+        run: |
+          npx playwright install --with-deps
+          npm run test:e2e --if-present
+
+  # Performance Testing
+  performance-tests:
+    name: Performance & Load Testing
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup k6
+        run: |
+          sudo gpg -k
+          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
+          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+          sudo apt-get update
+          sudo apt-get install k6
+
+      - name: Run k6 load tests
+        run: |
+          k6 run --vus 10 --duration 30s ./tests/load/api-load-test.js
+        continue-on-error: true
+
+      - name: Artillery.io load test
+        run: |
+          npm install -g artillery
+          artillery run ./tests/load/artillery-test.yml
+        continue-on-error: true
+
+  # Docker Compose Test
+  docker-compose-test:
+    name: Test Docker Compose Stack
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Create .env file
+        run: |
+          cp .env.example .env
+
+      - name: Start Docker Compose
+        run: |
+          docker-compose up -d
+          sleep 30
+
+      - name: Check services health
+        run: |
+          docker-compose ps
+          curl -f http://localhost:3001/health || exit 1
+          curl -f http://localhost:3000 || exit 1
+
+      - name: View logs
+        if: failure()
+        run: docker-compose logs
+
+      - name: Stop Docker Compose
+        if: always()
+        run: docker-compose down -v
+
+  # Multi-language Support Test
+  multi-language-test:
+    name: Multi-Language Stack Test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - language: node
+            version: '16'
+          - language: node
+            version: '18'
+          - language: node
+            version: '20'
+          - language: python
+            version: '3.10'
+          - language: python
+            version: '3.11'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        if: matrix.language == 'node'
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.version }}
+
+      - name: Setup Python
+        if: matrix.language == 'python'
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ matrix.version }}
+
+      - name: Test with Node ${{ matrix.version }}
+        if: matrix.language == 'node'
+        run: |
+          cd backend-api
+          npm ci
+          npm run build
+
+      - name: Test Python scripts
+        if: matrix.language == 'python'
+        run: |
+          python --version
+          # Add Python-based tools/scripts tests here
+
+  # Container Security Scan
+  container-security:
+    name: Container Security Scanning
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build Backend Image
+        run: docker build -t backend:test ./backend-api
+
+      - name: Build Frontend Image
+        run: docker build -t frontend:test ./frontend-app
+
+      - name: Run Trivy scan on Backend
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: backend:test
+          format: 'table'
+          exit-code: '0'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Run Trivy scan on Frontend
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: frontend:test
+          format: 'table'
+          exit-code: '0'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Run Grype scan
+        uses: anchore/scan-action@v3
+        with:
+          image: backend:test
+          fail-build: false
+
+  # Infrastructure as Code Scan
+  iac-scan:
+    name: Infrastructure as Code Security
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Checkov IaC scan
+        uses: bridgecrewio/checkov-action@master
+        with:
+          directory: .
+          framework: dockerfile,kubernetes,terraform
+          output_format: sarif
+          output_file_path: checkov-results.sarif
+
+      - name: Upload Checkov results
+        uses: github/codeql-action/upload-sarif@v2
+        if: always()
+        with:
+          sarif_file: checkov-results.sarif
+
+  # License Compliance
+  license-check:
+    name: License Compliance Check
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install license-checker
+        run: npm install -g license-checker
+
+      - name: Check Backend licenses
+        working-directory: ./backend-api
+        run: |
+          npm ci
+          license-checker --production --json --out licenses-backend.json
+          license-checker --production --failOn "GPL;AGPL;LGPL"
+
+      - name: Check Frontend licenses
+        working-directory: ./frontend-app
+        run: |
+          npm ci
+          license-checker --production --json --out licenses-frontend.json
+          license-checker --production --failOn "GPL;AGPL;LGPL"
+
+      - name: Upload license reports
+        uses: actions/upload-artifact@v3
+        with:
+          name: license-reports
+          path: |
+            backend-api/licenses-backend.json
+            frontend-app/licenses-frontend.json
+
+  # Deploy Report
+  deploy-report:
+    name: Generate Deployment Report
+    runs-on: ubuntu-latest
+    needs: [code-quality, integration-tests, docker-compose-test]
+    if: always()
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Generate deployment report
+        run: |
+          echo "# Deployment Report" > report.md
+          echo "Date: $(date)" >> report.md
+          echo "Commit: ${{ github.sha }}" >> report.md
+          echo "Branch: ${{ github.ref }}" >> report.md
+          echo "" >> report.md
+          echo "## Build Status" >> report.md
+          echo "- Code Quality: ${{ needs.code-quality.result }}" >> report.md
+          echo "- Integration Tests: ${{ needs.integration-tests.result }}" >> report.md
+          echo "- Docker Tests: ${{ needs.docker-compose-test.result }}" >> report.md
+
+      - name: Upload report
+        uses: actions/upload-artifact@v3
+        with:
+          name: deployment-report
+          path: report.md
+
+      - name: Comment PR with report
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v6
+        with:
+          script: |
+            const fs = require('fs');
+            const report = fs.readFileSync('report.md', 'utf8');
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: report
+            });

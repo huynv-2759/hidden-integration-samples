@@ -1,0 +1,271 @@
+name: Security Scanning
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  schedule:
+    # Run security scan every day at 3 AM UTC
+    - cron: '0 3 * * *'
+
+jobs:
+  # SAST - Static Application Security Testing
+  sast:
+    name: Static Security Analysis
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Semgrep
+        uses: returntocorp/semgrep-action@v1
+        with:
+          config: >-
+            p/security-audit
+            p/secrets
+            p/owasp-top-ten
+            p/nodejs
+            p/typescript
+            p/docker
+            p/kubernetes
+
+      - name: Run Bandit (Python)
+        run: |
+          pip install bandit
+          bandit -r . -f json -o bandit-report.json || true
+        continue-on-error: true
+
+      - name: Upload Semgrep results
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: semgrep-results
+          path: semgrep.sarif
+
+  # Secret Scanning
+  secrets:
+    name: Secret Detection
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: GitLeaks scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: TruffleHog OSS
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: ${{ github.event.repository.default_branch }}
+          head: HEAD
+
+  # Container Scanning
+  container-scan:
+    name: Container Vulnerability Scan
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build images
+        run: |
+          docker build -t backend-scan:latest ./backend-api
+          docker build -t frontend-scan:latest ./frontend-app
+
+      - name: Anchore Container Scan - Backend
+        uses: anchore/scan-action@v3
+        with:
+          image: backend-scan:latest
+          fail-build: false
+          severity-cutoff: high
+
+      - name: Anchore Container Scan - Frontend
+        uses: anchore/scan-action@v3
+        with:
+          image: frontend-scan:latest
+          fail-build: false
+          severity-cutoff: high
+
+      - name: Snyk Container Scan - Backend
+        uses: snyk/actions/docker@master
+        continue-on-error: true
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          image: backend-scan:latest
+          args: --severity-threshold=high
+
+      - name: Snyk Container Scan - Frontend
+        uses: snyk/actions/docker@master
+        continue-on-error: true
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          image: frontend-scan:latest
+          args: --severity-threshold=high
+
+  # DAST - Dynamic Application Security Testing
+  dast:
+    name: Dynamic Security Testing
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Start application
+        run: |
+          docker-compose up -d
+          sleep 30
+
+      - name: OWASP ZAP Baseline Scan
+        uses: zaproxy/action-baseline@v0.7.0
+        with:
+          target: 'http://localhost:3000'
+          rules_file_name: '.zap/rules.tsv'
+          cmd_options: '-a'
+
+      - name: OWASP ZAP API Scan
+        uses: zaproxy/action-api-scan@v0.2.0
+        with:
+          target: 'http://localhost:3001/api'
+          format: openapi
+          cmd_options: '-a'
+
+      - name: Stop application
+        if: always()
+        run: docker-compose down
+
+  # Supply Chain Security
+  supply-chain:
+    name: Supply Chain Security
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: SLSA Provenance
+        uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v1.5.0
+
+      - name: Sigstore Cosign
+        uses: sigstore/cosign-installer@v3.0.1
+
+      - name: Generate SBOM (Software Bill of Materials)
+        uses: anchore/sbom-action@v0
+        with:
+          path: ./
+          format: spdx-json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v3
+        with:
+          name: sbom
+          path: sbom-*.spdx.json
+
+  # API Security Testing
+  api-security:
+    name: API Security Testing
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Install Newman (Postman CLI)
+        run: npm install -g newman newman-reporter-htmlextra
+
+      - name: Run API security tests
+        run: |
+          # Start services
+          docker-compose up -d backend
+          sleep 20
+          
+          # Run Postman collection with security tests
+          newman run ./tests/postman/api-security-tests.json \
+            -e ./tests/postman/environment.json \
+            --reporters cli,htmlextra \
+            --reporter-htmlextra-export ./newman-report.html
+
+      - name: Upload Newman report
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: newman-report
+          path: newman-report.html
+
+  # Infrastructure Security
+  infra-security:
+    name: Infrastructure Security
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Terraform security scan with tfsec
+        uses: aquasecurity/tfsec-action@v1.0.0
+        with:
+          working_directory: ./infrastructure
+
+      - name: Kubernetes manifest scan
+        run: |
+          docker run --rm -v $(pwd):/project aquasec/trivy config /project
+
+      - name: Docker Compose security check
+        run: |
+          pip install docker-compose-security-check
+          docker-compose-security-check -f docker-compose.yml
+
+  # Compliance Check
+  compliance:
+    name: Compliance & Policy Check
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: OPA Policy Check
+        uses: open-policy-agent/opa-action@v2
+        with:
+          policy: ./policies
+          input: ./docker-compose.yml
+
+      - name: CIS Docker Benchmark
+        run: |
+          docker run --rm --net host --pid host --userns host --cap-add audit_control \
+            -v /var/lib:/var/lib -v /var/run/docker.sock:/var/run/docker.sock \
+            -v /etc:/etc --label docker_bench_security \
+            docker/docker-bench-security
+
+  # Notification
+  notify-security:
+    name: Security Notification
+    runs-on: ubuntu-latest
+    needs: [sast, secrets, container-scan, dast]
+    if: failure()
+    
+    steps:
+      - name: Send security alert
+        uses: 8398a7/action-slack@v3
+        with:
+          status: failure
+          text: '🚨 Security scan failed! Please check the results.'
+          webhook_url: ${{ secrets.SLACK_WEBHOOK_SECURITY }}
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_SECURITY }}

@@ -1,0 +1,40 @@
+config:
+  target: "http://localhost:3001"
+  phases:
+    - duration: 60
+      arrivalRate: 10
+      name: "Warm up"
+    - duration: 120
+      arrivalRate: 50
+      name: "Sustained load"
+    - duration: 60
+      arrivalRate: 100
+      name: "Spike"
+  
+scenarios:
+  - name: "API Flow Test"
+    flow:
+      - get:
+          url: "/health"
+          expect:
+            - statusCode: 200
+      
+      - post:
+          url: "/api/payments/stripe/create"
+          json:
+            amount: 100
+            currency: "USD"
+            userId: "test-user"
+          expect:
+            - statusCode: 200
+            - hasProperty: "paymentIntent"
+      
+      - think: 2
+      
+      - post:
+          url: "/api/payments/momo/create"
+          json:
+            orderId: "{{ $randomString() }}"
+            amount: 50000
+            orderInfo: "Test order"
+            userId: "test-user"
